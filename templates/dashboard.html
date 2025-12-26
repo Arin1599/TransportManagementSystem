@@ -1,0 +1,33 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<h1>Admin Dashboard</h1>
+
+<div class="grid">
+  <!-- FIX: Added 'onclick' event with window.location.href -->
+  <div class="card" onclick="window.location.href='{{ url_for('admin_trucks') }}'">
+    <h3>Trucks</h3>
+    <p>Manage fleet vehicles (add, edit, retire).</p>
+  </div>
+
+  <div class="card" onclick="window.location.href='{{ url_for('admin_drivers') }}'">
+    <h3>Drivers</h3>
+    <p>Manage driver records and license details.</p>
+  </div>
+
+  <div class="card" onclick="window.location.href='{{ url_for('admin_locations') }}'">
+    <h3>Locations</h3>
+    <p>Add and edit loading/unloading locations.</p>
+  </div>
+
+  <div class="card" onclick="window.location.href='{{ url_for('admin_trips') }}'">
+    <h3>Trips</h3>
+    <p>Create trips and attach consignments.</p>
+  </div>
+
+  <div class="card" onclick="window.location.href='{{ url_for('admin_users_page') }}'">
+    <h3>Users</h3>
+    <p>Administer users, roles, and access.</p>
+  </div>
+</div>
+{% endblock %}

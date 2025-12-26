@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ title or 'TMS' }}</title>
+  <!-- FIX 1: Add the required 'link' tag structure -->
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/modal.css') }}">
+
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">TMS</div>
+    <nav>
+      <!-- FIX 2: Use anchor tags (<a>) for navigation links -->
+      {% if session.get('user') %}
+        <a href="{{ url_for('admin_dashboard') }}">Admin Dashboard</a>
+        <a href="{{ url_for('admin_trucks') }}">Trucks</a>
+        <a href="{{ url_for('admin_drivers') }}">Drivers</a>
+        <a href="{{ url_for('admin_locations') }}">Locations</a>
+        <a href="{{ url_for('admin_trips') }}">Trips</a>
+        <a href="{{ url_for('admin_users_page') }}">Users</a>
+        
+        <!-- FIX 3: Use an anchor tag for logout (assuming 'auth_logout' is your logout endpoint name) -->
+        <form action="{{ url_for('logout_post') }}" method="POST" style="display: inline;">
+        <button type="submit" class="link-button">
+            Logout ({{ session['user']['username'] }})
+        </button>
+    </form>
+      {% else %}
+        <a href="{{ url_for('login_post') }}">Login</a>
+      {% endif %}
+    </nav>
+  </header>
+  <main class="container">
+    {% block content %}{% endblock %}
+  </main>
+  
+<script type="module">
+  import { openModal, closeModal } from "{{ url_for('static', filename='js/modal.js') }}";
+  // Expose globally for templates (simple approach)
+  window.openModal = openModal;
+  window.closeModal = closeModal;
+</script>
+
+</body>
+</html>

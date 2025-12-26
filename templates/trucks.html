@@ -1,0 +1,143 @@
+
+{% extends 'base.html' %}
+{% block content %}
+<h1>Trucks</h1>
+
+{% if session.get('user', {}).get('role') == 'ADMIN' %}
+<button id="btnAddTruck" class="btn">+ Add Truck</button>
+{% endif %}
+<p id="truckMsg" class="msg" role="alert"></p>
+
+<table id="truckTable">
+  <thead><tr>
+    <th>ID</th><th>Plate</th><th>Make/Model</th><th>Fuel</th><th>Status</th><th>Year</th><th>Actions</th>
+  </tr></thead>
+  <tbody></tbody>
+</table>
+
+<script type="module">
+async function loadTrucks(){
+  const res = await fetch('/admin/api/trucks');
+  const data = await res.json();
+  const tbody = document.querySelector('#truckTable tbody');
+  tbody.innerHTML = '';
+  data.forEach(t => {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td>${t.id}</td>
+      <td>${t.plate_number}</td>
+      <td>${t.make||''} ${t.model||''}</td>
+      <td>${t.fuel_type}</td>
+      <td>${t.status}</td>
+      <td>${t.year||''}</td>
+      <td>
+        {% if session.get('user', {}).get('role') == 'ADMIN' %}
+          <button class="edit" data-id="${t.id}">Edit</button>
+          <button class="del" data-id="${t.id}">Delete</button>
+        {% else %}
+          —
+        {% endif %}
+      </td>`;
+    tbody.appendChild(tr);
+  });
+}
+await loadTrucks();
+
+const truckMsg = document.getElementById('truckMsg');
+
+{% if session.get('user', {}).get('role') == 'ADMIN' %}
+document.getElementById('btnAddTruck')?.addEventListener('click', () => {
+  const overlay = window.openModal({
+    title: 'Add Truck',
+    contentHTML: `
+      <form id="truckFormModal">
+        <input name="plate_number" placeholder="Plate Number" required>
+        <input name="vin_or_chassis_no" placeholder="VIN/Chassis">
+        <input name="make" placeholder="Make">
+        <input name="model" placeholder="Model">
+        <input name="year" type="number" min="1900" max="2100" placeholder="Year">
+        <input name="capacity_weight_kg" type="number" placeholder="Capacity (kg)">
+        <select name="fuel_type">
+          <option>DIESEL</option><option>PETROL</option><option>CNG</option><option>ELECTRIC</option>
+        </select>
+        <select name="status"><option>ACTIVE</option><option>INACTIVE</option><option>MAINTENANCE</option><option>SOLD</option></select>
+        <div class="actions">
+          <button type="submit" class="btn-primary">Create</button>
+          <button type="button" class="btn-secondary modal-close">Cancel</button>
+        </div>
+      </form>`
+  });
+
+  const form = overlay.querySelector('#truckFormModal');
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = new FormData(form);
+    const body = Object.fromEntries(fd.entries());
+    body.year = body.year ? Number(body.year) : null;
+    body.capacity_weight_kg = body.capacity_weight_kg ? Number(body.capacity_weight_kg) : null;
+
+    const res = await fetch('/admin/api/trucks', {
+      method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body)
+    });
+    if (res.ok) { window.closeModal(overlay); await loadTrucks(); truckMsg.textContent = 'Truck created.'; }
+    else { truckMsg.textContent = await res.text() || 'Create failed'; }
+  });
+});
+
+document.querySelector('#truckTable').addEventListener('click', async (e) => {
+  const btn = e.target;
+  const id = btn.dataset.id;
+  if (!id) return;
+
+  if (btn.classList.contains('del')) {
+    if (confirm('Delete truck '+id+'?')) {
+      const res = await fetch('/admin/api/trucks/'+id, { method: 'DELETE' });
+      if (res.ok) { await loadTrucks(); truckMsg.textContent = 'Truck deleted.'; }
+      else { truckMsg.textContent = await res.text() || 'Delete failed'; }
+    }
+  }
+
+  if (btn.classList.contains('edit')) {
+    // Fetch existing
+    const listRes = await fetch('/admin/api/trucks');
+    const items = await listRes.json();
+    const curr = items.find(x => String(x.id) === String(id));
+    const overlay = window.openModal({
+      title: `Edit Truck #${id}`,
+      contentHTML: `
+        <form id="truckEditForm">
+          <input name="plate_number" placeholder="Plate Number" value="${curr?.plate_number||''}">
+          <input name="vin_or_chassis_no" placeholder="VIN/Chassis" value="${curr?.vin_or_chassis_no||''}">
+          <input name="make" placeholder="Make" value="${curr?.make||''}">
+          <input name="model" placeholder="Model" value="${curr?.model||''}">
+          <input name="year" type="number" min="1900" max="2100" placeholder="Year" value="${curr?.year||''}">
+          <input name="capacity_weight_kg" type="number" placeholder="Capacity (kg)" value="${curr?.capacity_weight_kg||''}">
+          <select name="fuel_type">
+            ${['DIESEL','PETROL','CNG','ELECTRIC'].map(opt => `<option ${curr?.fuel_type===opt?'selected':''}>${opt}</option>`).join('')}
+          </select>
+          <select name="status">
+            ${['ACTIVE','INACTIVE','MAINTENANCE','SOLD'].map(opt => `<option ${curr?.status===opt?'selected':''}>${opt}</option>`).join('')}
+          </select>
+          <div class="actions">
+            <button type="submit" class="btn-primary">Save</button>
+            <button type="button" class="btn-secondary modal-close">Cancel</button>
+          </div>
+        </form>`
+    });
+    overlay.querySelector('#truckEditForm').addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const fd = new FormData(ev.target);
+      const body = Object.fromEntries(fd.entries());
+      // Remove empty fields to avoid overwriting with ''
+      Object.keys(body).forEach(k => { if (body[k] === '') delete body[k]; });
+      const res = await fetch('/admin/api/trucks/'+id, {
+        method:'PATCH', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)
+      });
+      if (res.ok) { window.closeModal(overlay); await loadTrucks(); truckMsg.textContent = 'Truck updated.'; }
+      else { truckMsg.textContent = await res.text() || 'Update failed'; }
+    });
+  }
+});
+{% endif %}
+</script>
+{% endblock %}

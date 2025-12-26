@@ -1,0 +1,197 @@
+
+/* ===== Modal Overlay ===== */
+.modal-overlay {
+  position: fixed;
+  inset: 0; /* top:0; right:0; bottom:0; left:0 */
+  background: rgba(0, 0, 0, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000; /* above page content */
+  padding: 16px; /* some breathing space on small screens */
+  box-sizing: border-box;
+}
+
+/* ===== Modal Container ===== */
+.modal {
+  /* Responsive width: clamp(min, preferred, max) */
+  width: clamp(280px, 90vw, 100%);
+  max-height: 85vh;                    /* never exceed viewport height */
+  background: #ffffff;
+  color: #111827;
+  border-radius: 12px;
+  box-shadow:
+    0 10px 25px rgba(0, 0, 0, 0.20),
+    0 2px 6px rgba(0, 0, 0, 0.12);
+  position: relative;
+  display: flex;
+  flex-direction: column;              /* header, content, (optional) footer */
+  overflow: hidden;                    /* clip overflowing children edges */
+  box-sizing: border-box;
+}
+
+/* ===== Header ===== */
+.modal header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.modal header h2 {
+  margin: 0;
+  font-size: 1.125rem; /* 18px */
+  font-weight: 600;
+  color: #111827;
+  line-height: 1.3;
+}
+
+/* Close button (aligned top-right inside header) */
+.modal .modal-close {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: #6b7280;
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 4px 6px;
+  border-radius: 6px;
+}
+.modal .modal-close:hover {
+  background: #f3f4f6;
+  color: #111827;
+}
+
+/* ===== Content Area ===== */
+.modal .modal-content {
+  /* This area scrolls; header stays fixed */
+  padding: 16px;
+  overflow: auto;                      /* enable scroll for long content */
+  /* Make content area consume remaining height */
+  flex: 1 1 auto;
+  box-sizing: border-box;
+}
+
+/* Optional footer (if you add one) */
+.modal .modal-footer {
+  border-top: 1px solid #e5e7eb;
+  padding: 12px 16px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* ===== Form inside modal ===== */
+.modal .modal-content form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+/* Inputs and selects: fill available width on small screens */
+.modal .modal-content input,
+.modal .modal-content select,
+.modal .modal-content button {
+  padding: 8px 10px;
+  font-size: 14px;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  box-sizing: border-box;
+}
+
+/* Actions row inside forms */
+.modal .actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  width: 100%;
+  margin-top: 6px;
+}
+.modal .actions .btn-primary {
+  background: #2563eb;
+  color: #fff;
+  border: none;
+  padding: 8px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.modal .actions .btn-primary:hover { background: #1e40af; }
+.modal .actions .btn-secondary {
+  background: #e5e7eb;
+  color: #111827;
+  border: none;
+  padding: 8px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.modal .actions .btn-secondary:hover { background: #d1d5db; }
+
+/* ===== Table inside modal ===== */
+.modal .modal-content table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;                 /* prevent columns from expanding infinitely */
+  /* If you prefer horizontal scroll for very wide tables:
+     overflow-x: auto; display: block; */
+}
+
+.modal .modal-content th,
+.modal .modal-content td {
+  border: 1px solid #e5e7eb;
+  padding: 6px 8px;
+  text-align: left;
+  vertical-align: middle;
+  font-size: 13px;
+  color: #111827;
+  word-wrap: break-word;               /* wrap long words */
+  overflow-wrap: anywhere;             /* more aggressive wrapping */
+}
+
+/* Narrow down the “Status” column so it doesn’t push the table wider */
+.modal .modal-content th:last-child,
+.modal .modal-content td:last-child {
+  width: 96px;                         /* tweak as needed */
+}
+
+/* Header cells styling */
+.modal .modal-content thead th {
+  background: #f9fafb;
+  font-weight: 600;
+}
+
+/* Row hover (optional) */
+.modal .modal-content tbody tr:hover {
+  background: #f9fafb;
+}
+
+/* ===== Small Screens Tweaks ===== */
+@media (max-width: 480px) {
+  .modal {
+    width: 95vw;
+    max-height: 90vh;
+  }
+  .modal header {
+    padding: 12px 12px;
+  }
+  .modal .modal-content {
+    padding: 12px;
+  }
+  .modal .modal-content th,
+  .modal .modal-content td {
+    font-size: 12px;
+    padding: 6px;
+  }
+}
+
+/* ===== Accessibility / Focus ===== */
+.modal:focus,
+.modal-close:focus,
+.modal .modal-content button:focus,
+.modal .modal-content input:focus,
+.modal .modal-content select:focus {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}

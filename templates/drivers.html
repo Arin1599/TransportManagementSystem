@@ -1,0 +1,100 @@
+
+{% extends 'base.html' %}
+{% block content %}
+<h1>Drivers</h1>
+
+{% if session.get('user', {}).get('role') == 'ADMIN' %}
+<button id="btnAddDriver" class="btn">+ Add Driver</button>
+{% endif %}
+<p id="driverMsg" class="msg" role="alert"></p>
+
+<table id="driverTable">
+  <thead><tr><th>ID</th><th>Name</th><th>License</th><th>Status</th><th>Actions</th></tr></thead>
+  <tbody></tbody>
+</table>
+
+<script type="module">
+async function loadDrivers(){
+  const res = await fetch('/admin/api/drivers');
+  const data = await res.json();
+  const tbody = document.querySelector('#driverTable tbody');
+  tbody.innerHTML = '';
+  data.forEach(d => {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td>${d.id}</td><td>${d.full_name}</td><td>${d.license_number||''}</td><td>${d.status}</td>
+      <td>
+        {% if session.get('user', {}).get('role') == 'ADMIN' %}
+          <button class="edit" data-id="${d.id}">Edit</button>
+          <button class="del" data-id="${d.id}">Delete</button>
+        {% else %} — {% endif %}
+      </td>`;
+    tbody.appendChild(tr);
+  });
+}
+await loadDrivers();
+
+const msg = document.getElementById('driverMsg');
+
+{% if session.get('user', {}).get('role') == 'ADMIN' %}
+document.getElementById('btnAddDriver')?.addEventListener('click', () => {
+  const overlay = window.openModal({
+    title: 'Add Driver',
+    contentHTML: `
+      <form id="driverFormModal">
+        <input name="full_name" placeholder="Full Name" required>
+        <input name="phone" placeholder="Phone">
+        <input name="license_number" placeholder="License Number">
+        <input name="license_class" placeholder="License Class">
+        <input name="license_expiry_date" type="date" placeholder="Expiry">
+        <select name="status"><option>ACTIVE</option><option>INACTIVE</option><option>SUSPENDED</option></select>
+        <div class="actions"><button type="submit" class="btn-primary">Create</button><button type="button" class="btn-secondary modal-close">Cancel</button></div>
+      </form>`
+  });
+  overlay.querySelector('#driverFormModal').addEventListener('submit', async (e)=>{
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const body = Object.fromEntries(fd.entries());
+    const res = await fetch('/admin/api/drivers', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) });
+    if(res.ok){ window.closeModal(overlay); await loadDrivers(); msg.textContent = 'Driver created.'; }
+    else { msg.textContent = await res.text() || 'Create failed'; }
+  });
+});
+
+document.querySelector('#driverTable').addEventListener('click', async (e)=>{
+  const btn = e.target; const id = btn.dataset.id; if(!id) return;
+  if(btn.classList.contains('del')){
+    if(confirm('Delete driver '+id+'?')){
+      const res = await fetch('/admin/api/drivers/'+id, { method:'DELETE' });
+      res.ok ? (await loadDrivers(), msg.textContent='Driver deleted.') : (msg.textContent=await res.text()||'Delete failed');
+    }
+  }
+  if(btn.classList.contains('edit')){
+    const listRes = await fetch('/admin/api/drivers'); const items = await listRes.json(); const curr = items.find(x=>String(x.id)===String(id));
+    const overlay = window.openModal({
+      title: `Edit Driver #${id}`,
+      contentHTML: `
+        <form id="driverEditForm">
+          <input name="full_name" placeholder="Full Name" value="${curr?.full_name||''}">
+          <input name="phone" placeholder="Phone" value="${curr?.phone||''}">
+          <input name="license_number" placeholder="License Number" value="${curr?.license_number||''}">
+          <input name="license_class" placeholder="License Class" value="${curr?.license_class||''}">
+          <input name="license_expiry_date" type="date" value="${curr?.license_expiry_date||''}">
+          <select name="status">
+            ${['ACTIVE','INACTIVE','SUSPENDED'].map(opt=>`<option ${curr?.status===opt?'selected':''}>${opt}</option>`).join('')}
+          </select>
+          <div class="actions"><button type="submit" class="btn-primary">Save</button><button type="button" class="btn-secondary modal-close">Cancel</button></div>
+        </form>`
+    });
+    overlay.querySelector('#driverEditForm').addEventListener('submit', async (ev)=>{
+      ev.preventDefault();
+      const fd = new FormData(ev.target); const body = Object.fromEntries(fd.entries());
+      Object.keys(body).forEach(k=>{ if(body[k]==='') delete body[k]; });
+      const res = await fetch('/admin/api/drivers/'+id, { method:'PATCH', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) });
+      res.ok ? (window.closeModal(overlay), await loadDrivers(), msg.textContent='Driver updated.') : (msg.textContent=await res.text()||'Update failed');
+    });
+  }
+});
+{% endif %}
+</script>
+{% endblock %}

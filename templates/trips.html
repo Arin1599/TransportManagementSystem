@@ -1,0 +1,665 @@
+
+{% extends 'base.html' %}
+{% block content %}
+<h1>Trips</h1>
+
+<button id="btnCreateTrip" class="btn">+ Create Trip</button>
+<p id="tripMsg" class="msg" role="alert"></p>
+
+<table id="tripTable">
+  <thead>
+    <tr>
+      <th>ID</th><th>Truck</th><th>Driver</th>
+      <th>Origin</th><th>Destination</th><th>Status</th><th>Actions</th>
+    </tr>
+  </thead>
+  <tbody></tbody>
+</table>
+
+<h2>Consignments</h2>
+<button id="btnAddCons" class="btn">+ Add Consignment to Trip</button>
+<button id="btnTripProfit" class="btn">💹 Trip Profit (Quick View)</button>
+
+<script type="module">
+/* ---------------------------
+   Reference data and helpers
+   --------------------------- */
+let trucks = [];
+let drivers = [];
+let locations = [];
+let materials = [];
+
+let truckById = new Map();
+let driverById = new Map();
+let locationById = new Map();
+let materialById = new Map();
+
+function formatINR(val) {
+  if (val == null || isNaN(Number(val))) return '';
+  return '₹ ' + Number(val).toFixed(2);
+}
+
+// Load trucks, drivers, locations, materials from backend
+async function loadReferenceData() {
+  const [trRes, drRes, locRes, matRes] = await Promise.all([
+    fetch('/admin/api/trucks'),
+    fetch('/admin/api/drivers'),
+    fetch('/admin/api/locations'),
+    fetch('/admin/api/materials')
+  ]);
+
+  trucks    = trRes.ok ? await trRes.json() : [];
+  drivers   = drRes.ok ? await drRes.json() : [];
+  locations = locRes.ok ? await locRes.json() : [];
+  materials = matRes.ok ? await matRes.json() : [];
+
+  truckById    = new Map(trucks.map(t   => [String(t.id), t]));
+  driverById   = new Map(drivers.map(d  => [String(d.id), d]));
+  locationById = new Map(locations.map(l=> [String(l.id), l]));
+  materialById = new Map(materials.map(m=> [String(m.material_id), m]));
+}
+
+// Display helpers
+const truckName = id => {
+  if (id == null) return '—';
+  const t = truckById.get(String(id));
+  return t ? (t.plate_number) : `Truck #${id}`;
+};
+const driverName = id => {
+  if (id == null) return '—';
+  const d = driverById.get(String(id));
+  return d ? (d.full_name) : `Driver #${id}`;
+};
+const locationName = id => {
+  if (id == null) return '—';
+  const l = locationById.get(String(id));
+  return l ? (l.name || l.city || l.address_line1 || `Location #${id}`) : `Location #${id}`;
+};
+const materialName = material_id => {
+  if (!material_id) return '—';
+  const m = materialById.get(String(material_id));
+  return m ? (m.name || material_id) : material_id;
+};
+
+// Convenience: message element
+const msgEl = document.getElementById('tripMsg');
+
+/* ---------------------------
+   Trips list rendering
+   --------------------------- */
+async function loadTrips(){
+  // Ensure references are loaded before rendering
+  if (trucks.length === 0 || drivers.length === 0 || locations.length === 0 || materials.length === 0) {
+    await loadReferenceData();
+  }
+
+  const res = await fetch('/admin/api/trips');
+  const data = res.ok ? await res.json() : [];
+  const tbody = document.querySelector('#tripTable tbody');
+  tbody.innerHTML = '';
+
+  data.forEach(t => {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td>${t.id}</td>
+      <td>${t.truck_name || truckName(t.truck_id)}</td>
+      <td>${t.driver_name || driverName(t.driver_id)}</td>
+      <td>${t.origin_location_name || locationName(t.origin_location_id)}</td>
+      <td>${t.destination_location_name || locationName(t.destination_location_id)}</td>
+      <td>${t.status}</td>
+      <td>
+        <button class="view" data-id="${t.id}">View</button>
+        {% if session.get('user', {}).get('role') == 'ADMIN' %}
+          <button class="del" data-id="${t.id}">Delete</button>
+        {% else %} — {% endif %}
+      </td>`;
+    tbody.appendChild(tr);
+  });
+}
+// Initial load
+await loadReferenceData();
+await loadTrips();
+
+/* ---------------------------
+   View trip details (modal)
+   --------------------------- */
+document.querySelector('#tripTable').addEventListener('click', async (e)=>{
+  const btn = e.target;
+  const id = btn.dataset.id;
+  if(!id) return;
+
+  if(btn.classList.contains('view')){
+    const res = await fetch('/admin/api/trips/'+id);
+    if(!res.ok){
+      window.openModal({ title:'Trip View', contentHTML:'<p class="msg">Not found</p>' });
+      return;
+    }
+    const { trip, consignments } = await res.json();
+
+    const truckDisplay = trip.truck_name || truckName(trip.truck_id);
+    const driverDisplay = trip.driver_name || driverName(trip.driver_id);
+    const originDisplay = trip.origin_location_name || locationName(trip.origin_location_id);
+    const destDisplay   = trip.destination_location_name || locationName(trip.destination_location_id);
+
+    const saleTotal = (consignments || []).reduce((s,c)=> s + (Number(c.sale_total_rupees)||0), 0);
+    const purchaseTotal = (consignments || []).reduce((s,c)=> s + (Number(c.purchase_total_rupees)||0), 0);
+    const tripExpenses =
+      (Number(trip.misc_expenses_rupees) || 0) +
+      (Number(trip.driver_expense_rupees) || 0);
+    const profit = saleTotal - (purchaseTotal + tripExpenses);
+
+    const consRows = (consignments || []).map(c => `
+      <tr>
+        <td>${materialName(c.material_id)}</td>
+        <td>${c.description||''}</td>
+        <td>${c.weight_kg ?? ''}</td>
+        <td>${c.volume_m3 ?? ''}</td>
+        <td>${c.height_ft ?? ''}</td>
+        <td>${formatINR(c.rate_per_kg_rupees)}</td>
+        <td>${formatINR(c.rate_per_m3_rupees)}</td>
+        <td>${formatINR(c.rate_per_ft_rupees)}</td>
+        <td>${formatINR(c.sale_total_rupees)}</td>
+        <td>${formatINR(c.purchase_rate_per_kg_rupees)}</td>
+        <td>${formatINR(c.purchase_rate_per_m3_rupees)}</td>
+        <td>${formatINR(c.purchase_rate_per_ft_rupees)}</td>
+        <td>${formatINR(c.purchase_total_rupees)}</td>
+        <td>${c.status}</td>
+      </tr>
+    `).join('');
+
+    const html = `
+      <div>
+        <p><b>Trip:</b> #${trip.id} | Truck ${truckDisplay} | Driver ${driverDisplay}</p>
+        <p><b>Origin → Destination:</b> ${originDisplay} → ${destDisplay}</p>
+
+        <p style="margin-top:8px"><b>Totals:</b>
+          Sale = ${formatINR(saleTotal)} &nbsp; | &nbsp;
+          Purchase = ${formatINR(purchaseTotal)} &nbsp; | &nbsp;
+          Trip expenses = ${formatINR(tripExpenses)} &nbsp; | &nbsp;
+          <b>Profit = ${formatINR(profit)}</b>
+        </p>
+
+        <table style="width:100%;border-collapse:collapse;margin-top:8px;">
+          <thead>
+            <tr>
+              <th>Material</th><th>Desc</th>
+              <th>Wt (kg)</th><th>Vol (m³)</th><th>Ht (ft)</th>
+              <th>Sale/kg</th><th>Sale/m³</th><th>Sale/ft</th><th>Sale total</th>
+              <th>Buy/kg</th><th>Buy/m³</th><th>Buy/ft</th><th>Buy total</th><th>Status</th>
+            </tr>
+          </thead>
+          <tbody>${consRows || '<tr><td colspan="14">No consignments</td></tr>'}</tbody>
+        </table>
+      </div>`;
+    window.openModal({ title: `Trip #${id} Details`, contentHTML: html });
+  }
+
+  {% if session.get('user', {}).get('role') == 'ADMIN' %}
+  if (btn.classList.contains('del')) {
+    if (!confirm(`Delete Trip #${id}?`)) return;
+    const res = await fetch('/admin/api/trips/'+id, { method: 'DELETE' });
+    if (res.ok) { msgEl.textContent = `Trip #${id} deleted.`; await loadTrips(); }
+    else { msgEl.textContent = (await res.text()) || 'Delete failed'; }
+  }
+  {% endif %}
+});
+
+/* ---------------------------
+   Create Trip (modal)
+   --------------------------- */
+document.getElementById('btnCreateTrip')?.addEventListener('click', async ()=>{
+  // Ensure refs are loaded
+  if (trucks.length===0 || drivers.length===0 || locations.length===0 || materials.length===0) await loadReferenceData();
+
+  const truckOptions = ['<option value="">— Select (optional) —</option>']
+    .concat(trucks.map(t => `<option value="${t.id}">${t.plate_number}</option>`))
+    .join('');
+  const driverOptions = ['<option value="">— Select (optional) —</option>']
+    .concat(drivers.map(d => `<option value="${d.id}">${d.full_name}</option>`))
+    .join('');
+  const locationOptions = locations.map(l => `<option value="${l.id}">${l.name || l.city || ('Location #'+l.id)}</option>`).join('');
+  const materialOptions = materials
+    .filter(m => m.is_active === 1)
+    .map(m => `<option value="${m.material_id}">${m.name || m.material_id}</option>`)
+    .join('');
+
+  const overlay = window.openModal({
+    title: 'Create Trip (with Consignment)',
+    // We add a wrapper that fills the modal, with a sticky action bar at the bottom.
+    contentHTML: `
+      <div class="modal-body-wrap" style="display:flex; flex-direction:column; gap:0; min-height:60vh;">
+        <form id="tripCreateForm" style="flex:1 1 auto; display:flex; flex-direction:column; gap:16px; overflow:auto; padding-bottom:16px;">
+          
+          <!-- Trip section -->
+          <fieldset style="border:1px solid #e5e7eb; border-radius:6px; padding:12px; min-width:0;">
+            <legend style="padding:0 6px; font-weight:600; color:#374151;">Trip</legend>
+
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+              <div>
+                <label for="truck_id" style="display:block; font-weight:500; margin-bottom:4px;">
+                  Truck <span style="color:#6b7280; font-size:12px;">(optional)</span>
+                </label>
+                <select id="truck_id" name="truck_id" style="width:100%; padding:8px;">${truckOptions}</select>
+              </div>
+
+              <div>
+                <label for="driver_id" style="display:block; font-weight:500; margin-bottom:4px;">
+                  Driver <span style="color:#6b7280; font-size:12px;">(optional)</span>
+                </label>
+                <select id="driver_id" name="driver_id" style="width:100%; padding:8px;">${driverOptions}</select>
+              </div>
+
+              <div>
+                <label for="origin_location_id" style="display:block; font-weight:500; margin-bottom:4px;">
+                  Origin <span style="color:#ef4444">*</span>
+                </label>
+                <select id="origin_location_id" name="origin_location_id" required style="width:100%; padding:8px;">
+                  ${locationOptions}
+                </select>
+              </div>
+
+              <div>
+                <label for="destination_location_id" style="display:block; font-weight:500; margin-bottom:4px;">
+                  Destination <span style="color:#ef4444">*</span>
+                </label>
+                <select id="destination_location_id" name="destination_location_id" required style="width:100%; padding:8px;">
+                  ${locationOptions}
+                </select>
+              </div>
+
+              <div>
+                <label for="planned_start_ts_local" style="display:block; font-weight:500; margin-bottom:4px;">
+                  Planned Start (local, optional)
+                </label>
+                <input id="planned_start_ts_local" name="planned_start_ts_local" type="datetime-local" style="width:100%; padding:8px;">
+              </div>
+
+              <div>
+                <label for="planned_end_ts_local" style="display:block; font-weight:500; margin-bottom:4px;">
+                  Planned End (local, optional)
+                </label>
+                <input id="planned_end_ts_local" name="planned_end_ts_local" type="datetime-local" style="width:100%; padding:8px;">
+              </div>
+
+              <!-- NEW: Distance (km) -->
+              <div>
+                <label for="distance_km" style="display:block; font-weight:500; margin-bottom:4px;">Distance (km)</label>
+                <input id="distance_km" name="distance_km" type="number" min="0" step="1" placeholder="e.g., 350" style="width:100%; padding:8px;">
+              </div>
+
+              <!-- NEW: Misc expenses (₹) -->
+              <div>
+                <label for="misc_expenses_rupees" style="display:block; font-weight:500; margin-bottom:4px;">Misc expenses (₹)</label>
+                <input id="misc_expenses_rupees" name="misc_expenses_rupees" type="number" min="0" step="0.01" placeholder="e.g., 500.00" style="width:100%; padding:8px;">
+              </div>
+
+              <!-- NEW: Driver expense (₹) -->
+              <div>
+                <label for="driver_expense_rupees" style="display:block; font-weight:500; margin-bottom:4px;">Driver expense (₹)</label>
+                <input id="driver_expense_rupees" name="driver_expense_rupees" type="number" min="0" step="0.01" placeholder="e.g., 800.00" style="width:100%; padding:8px;">
+              </div>
+            </div>
+          </fieldset>
+
+          <!-- Consignment section -->
+          <fieldset style="border:1px solid #e5e7eb; border-radius:6px; padding:12px; min-width:0;">
+            <legend style="padding:0 6px; font-weight:600; color:#374151;">Consignment (single)</legend>
+
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+              <div>
+                <label for="material_id" style="display:block; font-weight:500; margin-bottom:4px;">
+                  Material <span style="color:#ef4444">*</span>
+                </label>
+                <select id="material_id" name="material_id" required style="width:100%; padding:8px;">
+                  ${materialOptions}
+                </select>
+              </div>
+
+              <div>
+                <label for="description" style="display:block; font-weight:500; margin-bottom:4px;">Description</label>
+                <input id="description" name="description" placeholder="Description" style="width:100%; padding:8px;">
+              </div>
+
+              <div>
+                <label for="weight_kg" style="display:block; font-weight:500; margin-bottom:4px;">Weight (kg)</label>
+                <input id="weight_kg" name="weight_kg" type="number" step="0.01" placeholder="e.g., 1200" style="width:100%; padding:8px;">
+              </div>
+
+              <div>
+                <label for="volume_m3" style="display:block; font-weight:500; margin-bottom:4px;">Volume (m³)</label>
+                <input id="volume_m3" name="volume_m3" type="number" step="0.01" placeholder="e.g., 8.5" style="width:100%; padding:8px;">
+              </div>
+
+              <div>
+                <label for="height_ft" style="display:block; font-weight:500; margin-bottom:4px;">Height (ft)</label>
+                <input id="height_ft" name="height_ft" type="number" step="0.01" placeholder="e.g., 7.5" style="width:100%; padding:8px;">
+              </div>
+            </div>
+
+            <p style="margin:8px 0; color:#6b7280; font-size:12px;">Rates/totals are in <b>₹ rupees</b></p>
+
+            <div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:12px;">
+              <div>
+                <label for="rate_per_kg_rupees" style="display:block; font-weight:500; margin-bottom:4px;">Sale/kg (₹)</label>
+                <input id="rate_per_kg_rupees" name="rate_per_kg_rupees" type="number" step="0.01" placeholder="e.g., 12.50" style="width:100%; padding:8px;">
+              </div>
+              <div>
+                <label for="rate_per_m3_rupees" style="display:block; font-weight:500; margin-bottom:4px;">Sale/m³ (₹)</label>
+                <input id="rate_per_m3_rupees" name="rate_per_m3_rupees" type="number" step="0.01" placeholder="e.g., 150.00" style="width:100%; padding:8px;">
+              </div>
+              <div>
+                <label for="rate_per_ft_rupees" style="display:block; font-weight:500; margin-bottom:4px;">Sale/ft (₹)</label>
+                <input id="rate_per_ft_rupees" name="rate_per_ft_rupees" type="number" step="0.01" placeholder="e.g., 25.00" style="width:100%; padding:8px;">
+              </div>
+            </div>
+
+            <div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:12px; margin-top:8px;">
+              <div>
+                <label for="purchase_rate_per_kg_rupees" style="display:block; font-weight:500; margin-bottom:4px;">Buy/kg (₹)</label>
+                <input id="purchase_rate_per_kg_rupees" name="purchase_rate_per_kg_rupees" type="number" step="0.01" placeholder="e.g., 10.00" style="width:100%; padding:8px;">
+              </div>
+              <div>
+                <label for="purchase_rate_per_m3_rupees" style="display:block; font-weight:500; margin-bottom:4px;">Buy/m³ (₹)</label>
+                <input id="purchase_rate_per_m3_rupees" name="purchase_rate_per_m3_rupees" type="number" step="0.01" placeholder="e.g., 120.00" style="width:100%; padding:8px;">
+              </div>
+              <div>
+                <label for="purchase_rate_per_ft_rupees" style="display:block; font-weight:500; margin-bottom:4px;">Buy/ft (₹)</label>
+                <input id="purchase_rate_per_ft_rupees" name="purchase_rate_per_ft_rupees" type="number" step="0.01" placeholder="e.g., 18.00" style="width:100%; padding:8px;">
+              </div>
+            </div>
+
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:8px;">
+              <div>
+                <label for="status" style="display:block; font-weight:500; margin-bottom:4px;">Status</label>
+                <select id="status" name="status" style="width:100%; padding:8px;">
+                  <option>PLANNED</option><option>IN_TRANSIT</option><option>DELIVERED</option><option>CANCELLED</option>
+                </select>
+              </div>
+            </div>
+
+            <p class="help" style="font-size:12px;color:#6b7280;margin:6px 0 0;">
+              Only the <b>Material</b> is required for consignment. All other fields are optional; blanks are sent as <b>null</b>. Amounts are in ₹.
+            </p>
+          </fieldset>
+        </form>
+
+        <!-- Sticky action bar at the bottom -->
+        <div class="modal-actions-sticky" style="
+          position: sticky; bottom: 0;
+          background: #fff; border-top: 1px solid #e5e7eb;
+          padding: 10px; display: flex; gap: 8px; justify-content: flex-end;">
+          <button type="submit" form="tripCreateForm" class="btn-primary">Create Trip + Consignment</button>
+          <button type="button" class="btn-secondary modal-close">Cancel</button>
+        </div>
+      </div>`
+  });
+
+  // Cancel closes modal
+  const cancelBtn = overlay.querySelector('.modal-close');
+  if (cancelBtn) cancelBtn.addEventListener('click', () => window.closeModal(overlay));
+
+  const form = overlay.querySelector('#tripCreateForm');
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const fields = Object.fromEntries(fd.entries());
+
+    // Trip payload
+    const tripBody = {
+      truck_id: fields.truck_id ? Number(fields.truck_id) : null,
+      driver_id: fields.driver_id ? Number(fields.driver_id) : null,
+      origin_location_id: fields.origin_location_id ? Number(fields.origin_location_id) : null,
+      destination_location_id: fields.destination_location_id ? Number(fields.destination_location_id) : null,
+      planned_start_ts: fields.planned_start_ts_local ? new Date(fields.planned_start_ts_local).toISOString() : null,
+      planned_end_ts: fields.planned_end_ts_local ? new Date(fields.planned_end_ts_local).toISOString() : null,
+
+      // NEW fields sent to API
+      distance_km: fields.distance_km ? Number(fields.distance_km) : null,
+      misc_expenses_rupees: fields.misc_expenses_rupees ? Number(fields.misc_expenses_rupees) : null,
+      driver_expense_rupees: fields.driver_expense_rupees ? Number(fields.driver_expense_rupees) : null
+    };
+
+    if (!tripBody.origin_location_id || !tripBody.destination_location_id) {
+      msgEl.textContent = 'Please select Origin and Destination.';
+      return;
+    }
+    if (tripBody.origin_location_id === tripBody.destination_location_id) {
+      msgEl.textContent = 'Origin and Destination must be different.';
+      return;
+    }
+    if (!fields.material_id) {
+      msgEl.textContent = 'Consignment material is required.';
+      return;
+    }
+
+    // 1) Create trip
+    const resTrip = await fetch('/admin/api/trips', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(tripBody)
+    });
+    if (!resTrip.ok) {
+      msgEl.textContent = (await resTrip.text()) || 'Create trip failed';
+      return;
+    }
+    const { id: tripId } = await resTrip.json();
+
+    // 2) Add consignment
+    const consBody = {
+      material_id: fields.material_id,
+      description: fields.description || null,
+      weight_kg: fields.weight_kg ? Number(fields.weight_kg) : null,
+      volume_m3: fields.volume_m3 ? Number(fields.volume_m3) : null,
+      height_ft: fields.height_ft ? Number(fields.height_ft) : null,
+      rate_per_kg_rupees: fields.rate_per_kg_rupees ? Number(fields.rate_per_kg_rupees) : null,
+      rate_per_m3_rupees: fields.rate_per_m3_rupees ? Number(fields.rate_per_m3_rupees) : null,
+      rate_per_ft_rupees: fields.rate_per_ft_rupees ? Number(fields.rate_per_ft_rupees) : null,
+      purchase_rate_per_kg_rupees: fields.purchase_rate_per_kg_rupees ? Number(fields.purchase_rate_per_kg_rupees) : null,
+      purchase_rate_per_m3_rupees: fields.purchase_rate_per_m3_rupees ? Number(fields.purchase_rate_per_m3_rupees) : null,
+      purchase_rate_per_ft_rupees: fields.purchase_rate_per_ft_rupees ? Number(fields.purchase_rate_per_ft_rupees) : null,
+      status: fields.status || 'PLANNED'
+    };
+
+    const resCons = await fetch(`/admin/api/trips/${tripId}/consignments`, {
+      method: 'POST',
+      headers: { 'Content-Type':'application/json' },
+      body: JSON.stringify(consBody)
+    });
+
+    if (!resCons.ok) {
+      msgEl.textContent = (await resCons.text()) || `Trip #${tripId} created, but consignment add failed.`;
+      return;
+    }
+
+    window.closeModal(overlay);
+    msgEl.textContent = `Trip #${tripId} created with consignment.`;
+    await loadTrips();
+  });
+});
+
+/* -------------------------------------------------
+   Add Consignment standalone (optional usage)
+   NOTE: Uses MATERIAL NAME in dropdown, value still material_id for API.
+   ------------------------------------------------- */
+document.getElementById('btnAddCons').addEventListener('click', async ()=>{
+  if (materials.length===0) await loadReferenceData();
+  const materialOptions = materials
+    .filter(m => m.is_active === 1)
+    .map(m => `<option value="${m.material_id}">${m.name || m.material_id}</option>`)
+    .join('');
+
+  const overlay = window.openModal({
+    title: 'Add Consignment to Trip',
+    contentHTML: `
+      <form id="conFormModal">
+        <!-- Association -->
+        <input name="trip_id" type="number" placeholder="Trip ID" required>
+
+        <!-- Material -->
+        <label style="display:block; font-weight:500; margin-top:8px;">Material <span style="color:#ef4444">*</span></label>
+        <select name="material_id" required>${materialOptions}</select>
+
+        <!-- Cargo basics -->
+        <input name="description" placeholder="Description">
+        <div class="grid-3">
+          <input name="weight_kg" type="number" step="0.01" placeholder="Weight (kg)">
+          <input name="volume_m3" type="number" step="0.01" placeholder="Volume (m³)">
+          <input name="height_ft" type="number" step="0.01" placeholder="Height (ft)">
+        </div>
+
+        <!-- SALE rates (RUPEES) -->
+        <p><b>Sale Rates (Rupees)</b></p>
+        <div class="grid-3">
+          <input name="rate_per_kg_rupees" type="number" step="0.01" placeholder="Sale per kg (₹)">
+          <input name="rate_per_m3_rupees" type="number" step="0.01" placeholder="Sale per m³ (₹)">
+          <input name="rate_per_ft_rupees" type="number" step="0.01" placeholder="Sale per ft (₹)">
+        </div>
+
+        <!-- PURCHASE rates (RUPEES) -->
+        <p><b>Purchase Rates (Rupees)</b></p>
+        <div class="grid-3">
+          <input name="purchase_rate_per_kg_rupees" type="number" step="0.01" placeholder="Buy per kg (₹)">
+          <input name="purchase_rate_per_m3_rupees" type="number" step="0.01" placeholder="Buy per m³ (₹)">
+          <input name="purchase_rate_per_ft_rupees" type="number" step="0.01" placeholder="Buy per ft (₹)">
+        </div>
+
+        <label>Status</label>
+        <select name="status">
+          <option>PLANNED</option><option>IN_TRANSIT</option><option>DELIVERED</option><option>CANCELLED</option>
+        </select>
+
+        <p style="font-size:12px;color:#6b7280;margin:6px 0 0;">
+          Required: Trip ID and Material. All other fields are optional; blanks are saved as <b>null</b>. Amounts are in <b>₹ rupees</b>.
+        </p>
+
+        <div class="actions" style="display:flex; gap:8px; margin-top:8px;">
+          <button type="submit" class="btn-primary">Add</button>
+          <button type="button" class="btn-secondary modal-close">Cancel</button>
+        </div>
+      </form>`
+  });
+
+  // Cancel closes modal
+  const cancelBtn = overlay.querySelector('.modal-close');
+  if (cancelBtn) cancelBtn.addEventListener('click', () => window.closeModal(overlay));
+
+  overlay.querySelector('#conFormModal').addEventListener('submit', async (e)=>{
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const body = Object.fromEntries(fd.entries());
+
+    const tripId = body.trip_id;
+    if (!body.material_id) {
+      msgEl.textContent = 'Material is required.';
+      return;
+    }
+    delete body.trip_id;
+
+    // Normalize numeric fields to numbers/null (values are RUPEES, no conversion)
+    [
+      'weight_kg','volume_m3','height_ft',
+      'rate_per_kg_rupees','rate_per_m3_rupees','rate_per_ft_rupees',
+      'purchase_rate_per_kg_rupees','purchase_rate_per_m3_rupees','purchase_rate_per_ft_rupees'
+    ].forEach(k => {
+      if (body[k] === '' || body[k] === undefined) { body[k] = null; }
+      else { body[k] = Number(body[k]); }
+    });
+
+    // Optional strings -> null when empty
+    ['description','status'].forEach(k => {
+      if (body[k] === '' || body[k] === undefined) body[k] = null;
+    });
+
+    const res = await fetch(`/admin/api/trips/${tripId}/consignments`, {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify(body)
+    });
+
+    if(res.ok){
+      window.closeModal(overlay);
+      msgEl.textContent = 'Consignment added.';
+    } else {
+      msgEl.textContent = (await res.text()) || 'Add failed';
+    }
+  });
+});
+
+/* ---------------------------
+   Trip Profit (Quick View)
+   (All amounts are RUPEES)
+   --------------------------- */
+document.getElementById('btnTripProfit').addEventListener('click', async ()=>{
+  const tripId = prompt('Enter Trip ID for profit view:');
+  if(!tripId) return;
+
+  const res = await fetch(`/admin/api/trips/${tripId}`);
+  if(!res.ok){
+    window.openModal({ title: 'Trip Profit', contentHTML: `<p class="msg">Trip ${tripId} not found.</p>` });
+    return;
+  }
+  const { trip, consignments } = await res.json();
+
+  const originDisplay = trip.origin_location_name || locationName(trip.origin_location_id);
+  const destDisplay   = trip.destination_location_name || locationName(trip.destination_location_id);
+
+  let totalRevenue = 0;
+  let totalCargoCost = 0;
+
+  (consignments || []).forEach(c => {
+    const w = Number(c.weight_kg) || 0;
+    const v = Number(c.volume_m3) || 0;
+    const h = Number(c.height_ft) || 0;
+
+    // SALE (₹) prefer DB-generated total; fallback to dimensional sum
+    let sale = 0;
+    if (c.sale_total_rupees != null) {
+      sale = Number(c.sale_total_rupees);
+    } else {
+      const sumSale =
+        (c.rate_per_kg_rupees != null ? w * Number(c.rate_per_kg_rupees) : 0) +
+        (c.rate_per_m3_rupees != null ? v * Number(c.rate_per_m3_rupees) : 0) +
+        (c.rate_per_ft_rupees != null ? h * Number(c.rate_per_ft_rupees) : 0);
+      sale = sumSale;
+    }
+
+    // PURCHASE (₹) prefer DB-generated total; fallback to dimensional sum
+    let purchase = 0;
+    if (c.purchase_total_rupees != null) {
+      purchase = Number(c.purchase_total_rupees);
+    } else {
+      const sumBuy =
+        (c.purchase_rate_per_kg_rupees != null ? w * Number(c.purchase_rate_per_kg_rupees) : 0) +
+        (c.purchase_rate_per_m3_rupees != null ? v * Number(c.purchase_rate_per_m3_rupees) : 0) +
+        (c.purchase_rate_per_ft_rupees != null ? h * Number(c.purchase_rate_per_ft_rupees) : 0);
+      purchase = sumBuy;
+    }
+
+    totalRevenue += sale;
+    totalCargoCost += purchase;
+  });
+
+  const tripExpenses =
+    (Number(trip.misc_expenses_rupees) || 0) +
+    (Number(trip.driver_expense_rupees) || 0);
+
+  const netProfitRupees = totalRevenue - (totalCargoCost + tripExpenses);
+
+  const fmt = x => '₹ ' + Number(x).toFixed(2);
+
+  const html = `
+    <div>
+      <p><b>Trip:</b> #${trip.id}</p>
+      <p><b>Origin → Destination:</b> ${originDisplay} → ${destDisplay}</p>
+      <hr/>
+      <p><b>Total sale revenue:</b> ${fmt(totalRevenue)}</p>
+      <p><b>Total cargo purchase cost:</b> ${fmt(totalCargoCost)}</p>
+      <p><b>Trip expenses:</b> ${fmt(tripExpenses)}</p>
+      <hr/>
+      <p style="font-size:18px;"><b>Net profit:</b> ${fmt(netProfitRupees)}</p>
+      <p style="color:#6b7280;font-size:12px;">Note: This quick view uses per-consignment totals/rates. Add further trip expenses later for more accurate margins.</p>
+    </div>`;
+  window.openModal({ title: 'Trip Profit (Quick View)', contentHTML: html });
+});
+</script>
+{% endblock %}
